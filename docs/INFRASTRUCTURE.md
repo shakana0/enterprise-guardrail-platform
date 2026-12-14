@@ -1,13 +1,13 @@
-# 🛠️ Infrastructure as Code (IaC)
+# Infrastructure as Code (IaC)
 
-The EGP platform is 100% defined using **Azure Bicep**, ensuring that the environment is reproducible, version-controlled, and free from configuration drift.
+The EGP platform is defined in **Azure Bicep**, so the environment is version-controlled and reproducible. A few secrets still have to be created outside Bicep (see [Secret Handling](#secret-handling)).
 
 ---
 
-## 🛠️ Infrastructure Hierarchy (Visualized)
+## Infrastructure Hierarchy (Visualized)
 
 > [!TIP]
-> **Infrastructure Walkthrough:** The EGP is built on a modular Bicep foundation, where each component is treated as a reusable building block. This hierarchical deployment approach ensures that critical foundation layers like networking and logging are established before compute workloads are provisioned.
+> **Infrastructure Walkthrough:** The EGP is built from modular Bicep files, where each component is a reusable building block. Foundation layers like networking and logging are deployed alongside compute and messaging from a single subscription-scoped entry point.
 
 <p align="center">
   <img src="../assets/infra.png" width="800" alt="Bicep Module Hierarchy" />
@@ -15,57 +15,70 @@ The EGP platform is 100% defined using **Azure Bicep**, ensuring that the enviro
 
 ---
 
-## 🏗️ Modular Design
+## Modular Design
 
-The infrastructure is broken down into domain-specific modules to promote reusability and maintainability.
+The infrastructure is split into domain-specific modules.
 
-### Core Modules:
+### Core Modules
 
-- **Networking:** Handles the Hub-and-Spoke VNet creation, subnets, and peering.
-- **Security & Identity:** Deploys Managed Identities and configures Key Vault with RBAC-based authorization.
-- **Compute (Hybrid):** Orchestrates the AKS cluster (using Spot instances) and the serverless Function App (Y1 plan).
-- **Governance:** Deploys Azure Policies and subscription-level budgets from day one.
+| Module | Deployed by `main.bicep` | Notes |
+| :----- | :----------------------- | :---- |
+| `network/vnet-hub.bicep` | Yes | Address space only |
+| `network/vnet-spoke.bicep` | Yes | Subnets and service endpoints |
+| `network/peering.bicep` | **No** (commented out) | Hub–spoke peering |
+| `network/subnets.bicep` | **No** (fully commented out) | Subnets now live in `vnet-spoke.bicep` |
+| `network/privatedns.bicep` | **No** (not referenced) | `privatelink.servicebus.windows.net` |
+| `security/identities.bicep` | Yes | Two user-assigned identities for AKS |
+| `security/keyvault.bicep` | Yes | RBAC authorization, `defaultAction: 'Allow'` |
+| `security/roles.bicep` | Yes | AcrPull for AKS identity, Key Vault Secrets User for Function App |
+| `registry/acr.bicep` | Yes | Basic SKU, admin user disabled |
+| `compute/aks.bicep` | **No** (commented out) | See [ARCHITECTURE.md](ARCHITECTURE.md#compute-strategy) |
+| `compute/app-service-plan.bicep` | Yes | Consumption (Y1), Linux |
+| `compute/functionapp.bicep` | Yes | System-assigned identity, Key Vault references |
+| `storage/storage-account.bicep` | Yes | Writes connection string to Key Vault |
+| `messaging/servicebus.bicep` | Yes | Standard tier, queue `events` |
+| `monitor/logging.bicep` | Yes | Log Analytics + Application Insights |
+| `governance/policy.bicep` | Yes | Subscription-level SKU policy |
+| `governance/budget.bicep` | Yes | Monthly budget with alerts |
 
 ---
 
-## 🚀 Deployment Orchestration
-
-The deployment follows a hierarchical approach starting from the subscription level.
+## Deployment Orchestration
 
 ### 1. Subscription-Level Scope
 
-The `main.bicep` file uses `targetScope = 'subscription'`. This allows the platform to:
+`main.bicep` uses `targetScope = 'subscription'`. This allows the platform to:
 
-- Create the Resource Group (`egp-platform-rg`) dynamically.
-- Assign Azure Policies across the entire subscription for strict cost and SKU control.
+- Create the Resource Group (`egp-platform-rg`).
+- Assign the SKU policy across the whole subscription.
 
 ### 2. Dependency Management
 
-Modules are linked using the `dependsOn` property to ensure the correct creation order:
+Modules are ordered through output references and `dependsOn`:
 
-- **Identity & Key Vault** must exist before the **Storage Account** can automatically inject its connection string as a secret.
-- The **Spoke VNet** must be ready before the **AKS** cluster attempts to join its subnet.
-
----
-
-## ⚡ Key IaC Features
-
-### Automated Secret Handling
-
-A senior highlight of this project is the **zero-touch secret management**.
-
-- When the Storage Account is deployed, the Bicep template automatically retrieves the connection string and creates a secret in Key Vault.
-- The Function App then references this secret via its URI, meaning no developer ever handles a raw connection string.
-
-### Subscription Hygiene
-
-To maintain a clean environment, the Bicep code utilizes a naming convention variable (`naming`) that standardizes resource names across the stack, ensuring consistency and making resources easier to track in the Azure Portal.
+- **Key Vault** must exist before the **Storage Account** module writes its connection string as a secret.
+- The **Storage Account** is deployed before the **Function App**, which references that secret.
+- The **Spoke VNet** outputs subnet IDs used by Key Vault (and, once enabled, by AKS).
 
 ---
 
-## 🛠️ How to Deploy
+## Key IaC Features
 
-The platform is deployed via the [GitHub Actions Workflow](../.github/workflows/deploy.yml) using OpenID Connect (OIDC) for secure, keyless authentication.
+### Secret Handling
+
+- When the Storage Account is deployed, Bicep reads the account key with `listKeys()`, builds a **storage connection string** and stores it in Key Vault as `StorageConnectionString`.
+- The Function App references that secret (`AzureWebJobsStorage`) through a Key Vault reference, so the value is not stored in app settings or in the repository.
+- This is still a key-based connection string, not an identity-based connection. The Function App also references `ServiceBusConnection` and `AppInsightsConnectionString` in Key Vault, and these two secrets are **not** created by Bicep; they must be added manually.
+
+### Naming Convention
+
+A `naming` variable in `main.bicep` keeps resource names consistent across the stack and makes resources easier to find in the Azure Portal.
+
+---
+
+## How to Deploy
+
+The platform is deployed via the [GitHub Actions Workflow](../.github/workflows/deploy.yml), which is started manually (`workflow_dispatch`) and authenticates with OpenID Connect (OIDC).
 
 ```bash
 # Manual deployment command (if needed)
