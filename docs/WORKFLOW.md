@@ -1,13 +1,13 @@
-# 🚀 Workflow & CI/CD Automation
+# Workflow & CI/CD Automation
 
-This document details the automated processes that drive the Enterprise Guardrail Platform (EGP), from infrastructure deployment to cost-saving lifecycle management.
+This document describes the GitHub Actions workflows of the Enterprise Guardrail Platform (EGP), from infrastructure deployment to cost-saving lifecycle management.
 
 ---
 
-## 🚀 Lifecycle & Automation (Visualized)
+## Lifecycle & Automation (Visualized)
 
 > [!TIP]
-> **Automation Walkthrough:** The platform's lifecycle is entirely event-driven. From code-quality gates triggered on Pull Requests to automated FinOps "hibernation" schedules, our GitHub Actions pipelines ensure that the infrastructure state remains consistent with our Bicep definitions without manual intervention.
+> **Automation Walkthrough:** Builds run on pushes and pull requests, infrastructure is deployed on demand from Bicep, and scheduled workflows hibernate the AKS cluster outside working hours.
 
 <p align="center">
   <img src="../assets/workflow.png" width="800" alt="CI/CD and Automation Pipelines" />
@@ -15,66 +15,66 @@ This document details the automated processes that drive the Enterprise Guardrai
 
 ---
 
-## 🔒 Secure Authentication (OIDC)
+## Secure Authentication (OIDC)
 
-All GitHub Actions workflows interact with Azure using **OpenID Connect (OIDC)**.
+The workflows that talk to Azure (`deploy.yml`, `aks-start.yml`, `aks-stop.yml`) log in with `azure/login` using **OpenID Connect (OIDC)**.
 
-- **Keyless Security**: By using `permissions: id-token: write`, we eliminate the need for storing long-lived Azure Service Principal secrets in GitHub.
-- **Scoped Access**: The workflows use specific Client, Tenant, and Subscription IDs to maintain a secure connection.
-
----
-
-## 🛠️ Deployment Workflow (`deploy.yml`)
-
-The core of the platform's automation is the deployment pipeline that synchronizes the infrastructure state.
-
-- **Infrastructure as Code**: The workflow triggers on every push to the `main` branch
-- **Subscription-Level Deployment**: It executes `az deployment sub create`, deploying the entire stack—including Resource Groups and Policies—from the `main.bicep` entry point.
-- **Concurrency Control**: Uses `concurrency` groups to prevent multiple simultaneous deployments from causing resource locks.
+- **Keyless**: Only the Client, Tenant and Subscription IDs are stored as GitHub secrets; no client secret is used.
+- **Token permission**: `deploy.yml` sets `permissions: id-token: write`, which OIDC login requires. `aks-start.yml` and `aks-stop.yml` do not set it yet.
 
 ---
 
-## 💰 FinOps: Lifecycle Automation
+## Deployment Workflow (`deploy.yml`)
 
-To minimize operational costs, the platform implements automated "hibernation" schedules for the AKS cluster.
+- **Trigger**: Manual only (`workflow_dispatch`). It does not run on push to `main`.
+- **Subscription-Level Deployment**: Runs `az deployment sub create` with `infra/main.bicep`, which deploys the resource group, policy and all enabled modules.
+- **Concurrency Control**: A `concurrency` group cancels an in-progress run for the same ref when a new one starts.
+- **Not yet included**: `what-if` preview and a manual approval step before deployment.
+
+---
+
+## FinOps: Lifecycle Automation
+
+Scheduled workflows stop and start the AKS cluster `egp-aks`. The AKS module is currently commented out in `main.bicep`, so these workflows only have an effect once the cluster is deployed.
 
 ### 1. AKS Stop Workflow (`aks-stop.yml`)
 
-- **Schedule**: Runs automatically at **20:00 UTC** every night.
-- **Action**: Executes `az aks stop` to deallocate all virtual machine nodes in the `egp-aks` cluster.
-- **Impact**: Stops compute charges while preserving the cluster configuration.
+- **Schedule**: **20:00 UTC** every day.
+- **Action**: Runs `az aks stop`, which deallocates the nodes while keeping the cluster configuration.
 
 ### 2. AKS Start Workflow (`aks-start.yml`)
 
-- **Schedule**: Runs automatically at **09:00 UTC** every morning.
-- **Action**: Executes `az aks start` to bring the cluster back to a "Ready" state before business hours.
-- **Manual Override**: Both workflows support `workflow_dispatch` for manual control during off-hours.
+- **Schedule**: **09:00 UTC** every day.
+- **Action**: Runs `az aks start`.
+- **Manual Override**: Both workflows also support `workflow_dispatch`.
+
+The cluster is stopped 13 of 24 hours, which reduces node compute hours by ~54%.
 
 ---
 
-## 🏗️ Build & Quality Assurance (`build.yml`)
+## Build (`build.yml`)
 
-Ensures that all application code meets quality standards before it is considered for deployment.
-
-- **Continuous Integration**: Triggers on both `push` to main and `pull_request` events.
-- **Modern SDK**: Utilizes the **.NET 10.0.x** setup for building the API and Function projects.
-- **Validation**: Executes `dotnet restore` and `dotnet build` to verify code integrity.
-
----
-
-## 🧪 PR Environments (`pr-env.yml`)
-
-- **Dynamic Environments**: Triggers when a Pull Request is opened or reopened.
-- **Isolation**: Designed to create temporary namespaces or environments for testing changes in isolation before merging to the main branch.
+- **Trigger**: `push` to `main` and `pull_request`.
+- **SDK**: Sets up **.NET 10.0.x**.
+- **Validation**: Runs `dotnet restore` and `dotnet build --configuration Release`.
+- **Docker**: The image build is a placeholder (`echo`); no image is built or pushed to ACR yet.
 
 ---
 
-## 📊 Workflow Summary
+## PR Environments (`pr-env.yml`) - planned
 
-| Workflow      | Trigger          | Primary Responsibility               |
-| :------------ | :--------------- | :----------------------------------- |
-| **Deploy**    | Push to Main     | Infrastructure Orchestration (Bicep) |
-| **Build**     | Push/PR          | .NET 10 Compilation & Validation     |
-| **AKS Stop**  | Schedule (20:00) | FinOps: Nightly Hibernation          |
-| **AKS Start** | Schedule (09:00) | Environment Availability             |
-| **PR Env**    | PR Activity      | Isolation & Feature Testing          |
+- **Trigger**: When a pull request is opened or reopened.
+- **Current state**: The workflow only prints a placeholder message. It does **not** create any environment or namespace yet.
+- **Plan**: Create a temporary namespace or environment per pull request for isolated testing.
+
+---
+
+## Workflow Summary
+
+| Workflow      | Trigger                       | Responsibility                          |
+| :------------ | :---------------------------- | :-------------------------------------- |
+| **Deploy**    | Manual (`workflow_dispatch`)  | Infrastructure deployment (Bicep)       |
+| **Build**     | Push to main / PR             | .NET 10 restore and build               |
+| **AKS Stop**  | Schedule (20:00 UTC) / manual | FinOps: nightly hibernation             |
+| **AKS Start** | Schedule (09:00 UTC) / manual | Environment availability                |
+| **PR Env**    | PR opened/reopened            | Placeholder; PR environments planned    |

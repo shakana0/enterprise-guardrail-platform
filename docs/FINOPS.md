@@ -1,59 +1,57 @@
-# 💰 FinOps & Cost Governance
+# FinOps & Cost Governance
 
-In the Enterprise Guardrail Platform (EGP), cost management is treated as a technical requirement on par with security and performance. This document details the strategies implemented to ensure maximum cloud value with minimum waste.
-
----
-
-## 📈 Consumption-Based Strategy
-
-The platform is architected to scale with demand, ensuring that costs are tightly coupled with actual usage.
-
-- **Serverless Scaling**: The Azure Function App utilizes the **Consumption (Y1) plan**, which scales to zero when no messages are being processed, eliminating idle costs
-- **Spot Instance Integration**: The AKS cluster is designed to leverage **Spot instances** for its compute nodes, offering up to 90% savings compared to standard pay-as-you-go pricing.
-- **Minimal API Design**: The .NET 10 API is built for high efficiency, reducing the CPU and memory footprint required for each container instance.
+In the Enterprise Guardrail Platform (EGP), cost management is treated as a technical requirement on par with security. This document describes the cost controls that are defined in the code.
 
 ---
 
-## 🛠️ Automated Hibernation (The "Zero-Waste" Lifecycle)
+## Consumption-Based Strategy
 
-To optimize non-production environments, the platform implements automated schedules to shut down compute resources during off-hours.
+- **Serverless Scaling**: The Azure Function App uses the **Consumption (Y1) plan**, which scales to zero when no messages are being processed.
+- **Service Bus Standard**: Standard tier is used instead of Premium to keep messaging costs low. The trade-off is that Service Bus has no network isolation (VNet rules and private endpoints require Premium).
+- **Spot instances (planned)**: The AKS module sets `scaleSetPriority: 'Spot'` on its only node pool, but that pool is a `System` pool on `Standard_B2s`. B-series VMs are not supported for Spot and a Spot pool cannot be a system pool, so this does not deploy as written. Spot savings require a separate user pool on a Spot-supported VM size (which also has to be added to the SKU policy).
+- **Minimal API Design**: The API is a .NET 10 Minimal API with a small footprint.
+
+---
+
+## Automated Hibernation
+
+To reduce cost outside working hours, scheduled workflows stop and start the AKS cluster (`egp-aks`). Note that the AKS module is currently commented out in `main.bicep`, so these workflows only have an effect once the cluster is deployed.
 
 ### 1. Nightly Shutdown (`aks-stop.yml`)
 
 - **Schedule**: Runs at **20:00 UTC** every night.
-- **Mechanism**: Executes a command to stop the AKS cluster nodes while maintaining the configuration.
-- **Saving**: Reduces daily compute costs by approximately 60% by not running during inactive hours.
+- **Mechanism**: Runs `az aks stop`, which deallocates the nodes while keeping the cluster configuration.
+- **Saving**: The cluster is stopped from 20:00 to 09:00 UTC, which is 13 of 24 hours, so node compute hours are reduced by **~54%**.
 
 ### 2. Morning Startup (`aks-start.yml`)
 
 - **Schedule**: Runs at **09:00 UTC** every morning.
-- **Mechanism**: Restarts the cluster nodes, ensuring the environment is ready for the development team.
+- **Mechanism**: Runs `az aks start` to bring the cluster back.
 
 ---
 
-## 🛡️ Governance & Guardrails
+## Governance & Guardrails
 
-We prevent "cost sprawl" through automated enforcement at the infrastructure level.
-
-- **Subscription Budgets**: A platform budget is deployed via Bicep and set to **100 SEK**.
-  - **Alerting**: Automated notifications are sent to the owner when actual spend reaches 80% or when the forecast exceeds the 100% threshold.
-- **Azure Policy SKU Control**: A subscription-level policy restricts the creation of expensive virtual machine sizes.
-  - **Permitted SKUs**: Only cost-efficient types like `Standard_B2s` and `Standard_B2ms` are allowed in the environment.
+- **Budget**: A monthly budget (`Monthly-MVP-Budget`) of **100** (in the billing currency) is deployed via Bicep on the resource group.
+  - **Alerting**: Email notifications when actual spend exceeds 80% and when forecasted spend exceeds 100%.
+- **Azure Policy SKU Control**: A subscription-level policy assignment ("Allowed virtual machine size SKUs") restricts VM sizes.
+  - **Permitted SKUs**: `Standard_B2s` and `Standard_B2ms`.
 
 ---
 
-## 🔍 Observability & Optimization
+## Observability & Optimization
 
-- **Log Ingestion Sampling**: Application Insights is configured in `host.json` to use **Sampling Settings**, reducing the volume of log data sent to the workspace and lowering ingestion costs.
-- **Shared Log Analytics**: A centralized Log Analytics Workspace is used across all components to minimize management overhead and storage fragmentation.
+- **Log Ingestion Sampling**: Application Insights sampling is enabled in the Functions `host.json` (requests excluded), reducing ingestion volume.
+- **Shared Log Analytics**: A single Log Analytics Workspace with 30-day retention backs Application Insights.
 
 ---
 
-## 🎯 Financial Impact Summary
+## Financial Impact Summary
 
-| Feature             | Cost Impact                | Implementation              |
-| :------------------ | :------------------------- | :-------------------------- |
-| **AKS Hibernation** | ~60% Daily Savings         | GitHub Actions + Azure CLI  |
-| **Spot Instances**  | Up to 90% Compute Savings  | AKS Bicep Module            |
-| **Budgeting**       | Prevents Billing Surprises | Subscription-level Budget   |
-| **Serverless**      | Zero Cost when Idle        | Azure Functions Consumption |
+| Feature             | Cost Impact                           | Implementation              |
+| :------------------ | :------------------------------------ | :-------------------------- |
+| **AKS Hibernation** | ~54% fewer node hours (13 of 24 h)    | GitHub Actions + Azure CLI  |
+| **Spot Instances**  | Planned (not valid as currently written) | AKS Bicep Module         |
+| **Budgeting**       | Early warning on spend                | Resource-group Budget       |
+| **Serverless**      | Zero compute cost when idle           | Azure Functions Consumption |
+| **Service Bus Std** | Lower cost than Premium               | Service Bus Bicep Module    |
