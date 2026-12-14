@@ -73,7 +73,7 @@ The entire state is defined in **Modular Bicep**, ensuring 100% reproducibility 
 
 ## 🏁 Documentation Deep-Dives
 
-- [📋 **Platform Requirements**](docs/REQUIRMENTS.md) - Functional and non-functional benchmarks for a production-ready state.
+- [📋 **Platform Requirements**](docs/REQUIREMENTS.md) - Functional and non-functional benchmarks for a production-ready state.
 - [🏗️ **Architecture**](docs/ARCHITECTURE.md) - Hub-and-Spoke & VNet Peering.
 - [🔐 **Security & Identity**](docs/SECURITY.md) - RBAC, Managed Identities, and Key Vault.
 - [🎯 **FinOps & Governance**](docs/FINOPS.md) - Budgeting, Policies, and Automation.
